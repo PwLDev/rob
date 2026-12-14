@@ -271,7 +271,7 @@ async def process_msg(message, depth=0):
 
         elif attachment.content_type and attachment.content_type.startswith("audio/"):
             with tempfile.NamedTemporaryFile(suffix=os.path.splitext(attachment.filename)[1], delete=False) as f:
-                response = requests.get(attachment.url, timeout=10)
+                response = await asyncio.to_thread(requests.get, attachment.url, timeout=10)
                 response.raise_for_status()
                 f.write(response.content)
                 tmp_path = f.name

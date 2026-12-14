@@ -1,5 +1,15 @@
-_cloud_queue = asyncio.Queue()
-_cloud_worker_started = False
+CLOUD_QUEUE_MAXSIZE = int(os.getenv("CLOUD_QUEUE_MAXSIZE", "32"))
+CLOUD_REQUEST_TIMEOUT = float(os.getenv("CLOUD_REQUEST_TIMEOUT", "15"))
+
+_cloud_queue = asyncio.Queue(maxsize=CLOUD_QUEUE_MAXSIZE)
+_cloud_worker_task = None
+_background_tasks = set()
+
+def _spawn_bg(coro):
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
 
 # Last model successfully used to generate a response.
 _last_model_used = None
@@ -85,10 +95,17 @@ errmsgs = [
     "ig :P",
     "idk :P"
 ]
+_owner_notify_last = 0.0
+_OWNER_NOTIFY_INTERVAL = 600.0 # don't spam the owner's DMs while providers are down
+
 async def _unavailable_response(error_detail=None):
+    global _owner_notify_last
     error_detail = error_detail or "no status code"
     await set_ai_unavailable(True)
-    await _notify_owner(f"hey there seems to be smth wrong with response generation\n```\n{error_detail}\n```\njs wanted to let u know. pls fix when you get the chance? :)")
+    now = time.monotonic()
+    if now - _owner_notify_last >= _OWNER_NOTIFY_INTERVAL:
+        _owner_notify_last = now
+        _spawn_bg(_notify_owner(f"hey there seems to be smth wrong with response generation\n```\n{error_detail}\n```\njs wanted to let u know. pls fix when you get the chance? :)"))
     return random.choice(errmsgs)
 
 # //////// RESPONSE GENERATION ////////
@@ -324,21 +341,41 @@ You're {client.user.name}. You're not here to be helpful, professional, or enter
 async def cloud_worker():
     while True:
         future, args, kwargs = await _cloud_queue.get()
-        if future.cancelled():
+        if future.done():
             continue
         try:
-            result = await _generate_response(*args, **kwargs)
-            if not future.cancelled():
-                future.set_result(result)
+            result = await asyncio.wait_for(
+                _generate_response(*args, **kwargs),
+                timeout=CLOUD_REQUEST_TIMEOUT,
+            )
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            raise
+        except asyncio.TimeoutError:
+            print(f":: [ERROR] Cloud request timed out after {CLOUD_REQUEST_TIMEOUT:.0f}s; dropping it")
+            if not future.done():
+                future.set_exception(asyncio.TimeoutError("cloud request timed out"))
         except Exception as e:
-            if not future.cancelled():
+            print(f":: [ERROR] Cloud request failed: {e!r}")
+            if not future.done():
                 future.set_exception(e)
+        else:
+            if not future.done():
+                future.set_result(result)
 
         await asyncio.sleep(CLOUD_REQUEST_DELAY)
 
-async def generate_response(*args, **kwargs):
-    global _cloud_worker_started
+def _ensure_cloud_worker():
+    global _cloud_worker_task
+    if _cloud_worker_task is not None and not _cloud_worker_task.done():
+        return
+    if _cloud_worker_task is not None and _cloud_worker_task.done():
+        error = None if _cloud_worker_task.cancelled() else _cloud_worker_task.exception()
+        print(f":: [WARN] Cloud worker is not running ({error!r}); restarting it")
+    _cloud_worker_task = asyncio.create_task(cloud_worker(), name="rob-cloud-worker")
 
+async def generate_response(*args, **kwargs):
     # local model skips queue
     config = kwargs.get("config")
     if config is None and len(args) >= 4:
@@ -348,18 +385,36 @@ async def generate_response(*args, **kwargs):
     if config.get("dumb"):
         return await _generate_response(*args, **kwargs)
 
-    if not _cloud_worker_started:
-        asyncio.create_task(cloud_worker())
-        _cloud_worker_started = True
+    _ensure_cloud_worker()
 
     loop = asyncio.get_running_loop()
     future = loop.create_future()
-    await _cloud_queue.put((future, args, kwargs))
+    try:
+        _cloud_queue.put_nowait((future, args, kwargs))
+    except asyncio.QueueFull:
+        print(f":: [WARN] Cloud request queue is full ({CLOUD_QUEUE_MAXSIZE}); dropping request")
+        return random.choice(errmsgs)
+
     print(f"\n:: Requests in queue: {_cloud_queue.qsize()}")
 
-    result = await future
+    try:
+        result = await future
+    except asyncio.CancelledError:
+        if not future.done():
+            future.cancel()
+        raise
+    except Exception as e:
+        print(f":: [WARN] Response generation failed: {e!r}")
+        return random.choice(errmsgs)
 
     if isinstance(result, dict) and "_downgrade" in result:
-        return await _generate_response(**result["_downgrade"])
+        try:
+            return await asyncio.wait_for(
+                _generate_response(**result["_downgrade"]),
+                timeout=CLOUD_REQUEST_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            print(f":: [ERROR] Local fallback timed out after {CLOUD_REQUEST_TIMEOUT:.0f}s")
+            return random.choice(errmsgs)
 
     return result
