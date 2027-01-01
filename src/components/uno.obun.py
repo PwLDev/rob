@@ -1,8 +1,6 @@
 #:if DEBUG
 import asyncio
 import random
-from selectors import DevpollSelector
-from typing import Dict
 
 import discord
 from attr import dataclass
@@ -19,7 +17,7 @@ UNO_HELP = (
     "your goal is to be left with ZERO cards on your deck by stacking cards with same symbol or color!\n\n"
     "**cards** 📥 - displays the cards on your deck, if it's your turn shows a dropdown to play a card\n"
     "**draw** 📤 - draws a card from the pile, use if u dont have any matching card\n"
-    "**UNO!** 🗣️ - says UNO! when u have ONE card left __(use it BEFORE playing your next card)__\n"
+    "**UNO!** 🗣️ - says UNO! when u have ONE card left\n"
     "❌ - cancels the current match, only for the organizer\n"
     "note: you only have 30 seconds per turn, be quick!"
 )
