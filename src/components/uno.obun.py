@@ -544,7 +544,7 @@ class UnoView(discord.ui.View):
         await view.wait()
 
         if view.selected is not None:
-            # they might have submitted just after the turn expires
+            # They might have submitted just after the turn expires
             new_turn = self.players[self.current_turn]
             if interaction.user.id != new_turn.id:
                 await interaction.followup.send(
@@ -552,9 +552,11 @@ class UnoView(discord.ui.View):
                     view=view,
                     ephemeral=True,
                 )
+                return await interaction.delete_original_response()
 
+            # Catch illegal movements
             if not self.is_legal_movement(deck[view.selected]):
-                await interaction.followup.send(
+                return await interaction.followup.send(
                     content="heyyy, that is an illegal movement, pls dont cheat... :P",
                     view=view,
                     ephemeral=True,
