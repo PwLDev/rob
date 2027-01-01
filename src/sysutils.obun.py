@@ -33,7 +33,7 @@ def split_response(text):
         paragraph = paragraph.strip()
         if not paragraph:
             continue
-        paragraph = re.sub(r"([.!?])(?=\s|$)", r"\1\n", paragraph)
+        paragraph = re.sub(r"([.—!?])(?=\s|$)", r"\1\n", paragraph)
 
         # split commas only when there is enough text after them
         def comma_split(match):
@@ -90,7 +90,7 @@ def split_response(text):
         if line.strip():
             restored.append(line.strip())
 
-    restored = [re.sub(r"[,.](?= |$)", "", item) for item in restored]
+    restored = [re.sub(r"[,.—](?= |$)", "", item) for item in restored]
     return restored
 
 def guild_address(guild):
@@ -271,7 +271,7 @@ async def process_msg(message, depth=0):
 
         elif attachment.content_type and attachment.content_type.startswith("audio/"):
             with tempfile.NamedTemporaryFile(suffix=os.path.splitext(attachment.filename)[1], delete=False) as f:
-                response = requests.get(attachment.url, timeout=10)
+                response = await asyncio.to_thread(requests.get, attachment.url, timeout=10)
                 response.raise_for_status()
                 f.write(response.content)
                 tmp_path = f.name

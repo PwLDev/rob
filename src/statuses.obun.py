@@ -69,12 +69,55 @@ statuses = [
     None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None
 ]
 
+_ai_unavailable = False
+
+PRESENCE_MIN_INTERVAL = 15.0
+_last_presence_at = 0.0
+_pending_presence = False
+_presence_flush_task = None
+
+def _presence_status():
+    return discord.Status.do_not_disturb if _ai_unavailable else discord.Status.online
+
+async def _push_presence(force=False):
+    global _last_presence_at, _pending_presence
+    now = time.monotonic()
+    if not force and now - _last_presence_at < PRESENCE_MIN_INTERVAL:
+        # Coalesce: remember that something changed and apply it later.
+        _pending_presence = True
+        _schedule_presence_flush(PRESENCE_MIN_INTERVAL - (now - _last_presence_at))
+        return
+    _last_presence_at = now
+    _pending_presence = False
+    try:
+        await client.change_presence(activity=current_status, status=_presence_status())
+    except Exception as e:
+        print(f":: [WARN] Failed to update presence: {e}")
+
+def _schedule_presence_flush(delay):
+    global _presence_flush_task
+    if _presence_flush_task is not None and not _presence_flush_task.done():
+        return
+    async def _flush():
+        global _presence_flush_task
+        try:
+            await asyncio.sleep(max(0.0, delay))
+            if _pending_presence:
+                await _push_presence(force=True)
+        finally:
+            _presence_flush_task = None
+    _presence_flush_task = asyncio.create_task(_flush(), name="rob-presence-flush")
+
+async def set_ai_unavailable(unavailable):
+    global _ai_unavailable
+    if _ai_unavailable == unavailable:
+        return
+    _ai_unavailable = unavailable
+    await _push_presence()
+
 @tasks.loop(minutes=5)
 async def change_status():
     global current_status
     current_status = random.choice(statuses)
-    if current_status is None:
-        await client.change_presence(activity=None)
-    else:
-        await client.change_presence(activity=current_status)
+    await _push_presence(force=True)
     print(f"Changed status to: {current_status.name if current_status else 'nothing'}")

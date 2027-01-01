@@ -1,3 +1,43 @@
+class _ChannelTyping:
+    MAX_TYPING_SECONDS = 90
+    def __init__(self, channel):
+        self.channel = channel
+        self.count = 0
+        self.task = None
+        self._lock = asyncio.Lock()
+    async def acquire(self):
+        async with self._lock:
+            self.count += 1
+            if self.task is None or self.task.done():
+                self.task = asyncio.create_task(
+                    self._run(), name=f"rob-typing-{getattr(self.channel, 'id', 0)}"
+                )
+    async def release(self):
+        async with self._lock:
+            self.count = max(0, self.count - 1)
+            if self.count:
+                return
+            task, self.task = self.task, None
+        if task is not None and not task.done():
+            task.cancel()
+    async def _run(self):
+        try:
+            async with self.channel.typing():
+                await asyncio.sleep(self.MAX_TYPING_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            pass
+_typing_indicators = {}
+def _typing_indicator(channel):
+    key = channel.id
+    indicator = _typing_indicators.get(key)
+    if indicator is None:
+        indicator = _ChannelTyping(channel)
+        _typing_indicators[key] = indicator
+    return indicator
+
+
 @client.event
 async def on_message(message):
     if message.guild:
@@ -148,64 +188,65 @@ Examples of common reactions you can use:
             return
         user_cooldowns[message.author.id] = now
 
-        async def delay_typing():
-            try:
-                await asyncio.sleep(1)
-                async with message.channel.typing():
-                    await asyncio.sleep(4)
-            except asyncio.CancelledError:
-                pass
-        typing_task = asyncio.create_task(delay_typing())
-
-        if random.random() < tin_can_chance:
-            if random.randint(0, 1) == 0:
-                response = "*tin can noises*"
-            else:
-                if datetime.now().month == 10:
-                    response = "https://odysea.us.to/assets/dump/spookyscaryskeletons.mp4"
+        typing = _typing_indicator(message.channel)
+        await typing.acquire()
+        try:
+            if random.random() < 0.05:
+                if datetime.now().month == 11 and datetime.now().day == 30:
+                    print("OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOLIMPICAAAAAAAAAA!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+                    response = "https://odysea.us.to/assets/dump/mananallegadiciembre.mp4"
                 else:
-                    response = "https://odysea.us.to/assets/dump/iamarobot.mov"
-        else:
-            response = await generate_response(
-                None,#f"Respond as {client.user.name} to the last message.",
-                history,
-                config.get("model"),
-                config,
-                f"the {message.guild.name} server" if message.guild else "DMs"
-            )
-            typing_task.cancel()
-
-        if not message.guild:
-            history.append({"role": "assistant", "content": f"{client.user.name}: {response}"})
-
-        if "[searchfor:" in response:
-            should_reply = False
-
-            async def update_status(text):
-                await message.channel.send(text)
-
-            q = response[len("[searchfor:"): -1].strip()
-            result = await websearch(q, update_status)
-
-            response = await generate_response(
-                f"Summarize the following text so that it's relevant to the conversation: '{result}'. Use the amount of words necessary to make a detailed explanation. DO NOT use [searchfor: (query)] again.",
-                history,
-                config.get("model"),
-                config,
-                f"the {message.guild.name} server" if message.guild else "DMs"
-            )
-
-        if 'send_voice_message' in globals() and random.random() < (max(0, min(1, 100)) / 100):
-            await send_voice_message(message.channel, response)
-            return
-
-        messages = split_response(response)
-        for i, chunk in enumerate(messages):
-            if should_reply and i == 0 and not "[searchfor:" in response:
-                await message.reply(chunk, mention_author=True if message.author.id in frens else False)
+                    if random.randint(0, 1) == 0:
+                        response = "*tin can noises*"
+                    else:
+                        if datetime.now().month == 10:
+                            response = "https://odysea.us.to/assets/dump/spookyscaryskeletons.mp4"
+                        elif datetime.now().month == 12:
+                            response = "https://odysea.us.to/assets/dump/merrychrysler.mp4"
+                        else:
+                            response = "https://odysea.us.to/assets/dump/iamarobot.mov"
             else:
-                await message.channel.send(chunk)
+                response = await generate_response(
+                    None,#f"Respond as {client.user.name} to the last message.",
+                    history,
+                    config.get("model"),
+                    config,
+                    f"the {message.guild.name} server" if message.guild else "DMs"
+                )
 
-            # sleep between responses
-            if i < len(messages) - 1:
-                await asyncio.sleep(random.uniform(0.5, 2.5))
+            if not message.guild:
+                history.append({"role": "assistant", "content": f"{client.user.name}: {response}"})
+
+            if "[searchfor:" in response:
+                should_reply = False
+
+                async def update_status(text):
+                    await message.channel.send(text)
+
+                q = response[len("[searchfor:"): -1].strip()
+                result = await websearch(q, update_status)
+
+                response = await generate_response(
+                    f"Summarize the following text so that it's relevant to the conversation: '{result}'. Use the amount of words necessary to make a detailed explanation. DO NOT use [searchfor: (query)] again.",
+                    history,
+                    config.get("model"),
+                    config,
+                    f"the {message.guild.name} server" if message.guild else "DMs"
+                )
+
+            if 'send_voice_message' in globals() and random.random() < (max(0, min(1, 100)) / 100):
+                await send_voice_message(message.channel, response)
+                return
+
+            messages = split_response(response)
+            for i, chunk in enumerate(messages):
+                if should_reply and i == 0 and not "[searchfor:" in response:
+                    await message.reply(chunk, mention_author=True if message.author.id in frens else False)
+                else:
+                    await message.channel.send(chunk)
+
+                # sleep between responses
+                if i < len(messages) - 1:
+                    await asyncio.sleep(random.uniform(0.5, 2.5))
+        finally:
+            await typing.release()
