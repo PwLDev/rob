@@ -138,6 +138,7 @@ user_cooldowns = {}
 #:section src/components/letter.obun.py
 #:section src/components/phonebook.obun.py
 #:section src/components/moderation.obun.py
+#:section src/components/uno.obun.py
 
 #:section src/events/ready.obun.py
 #:section src/events/join.obun.py

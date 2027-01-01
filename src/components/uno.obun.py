@@ -270,7 +270,7 @@ class UnoView(discord.ui.View):
         # odysea hosts the uno card images
         image_url = f"https://odysea.us.to/assets/dump/rob/uno/{image_dir}/{self.current_card.value}.png"
         if self.current_card.value.startswith("any"):
-            image_url = f"https://odysea.us.to/assets/dump/rob/uno/special/{self.current_card}.png"
+            image_url = f"https://odysea.us.to/assets/dump/rob/uno/special/{self.current_card.value}.png"
 
         embed.set_image(url=image_url)
         embed.set_footer(text=f"interactive UNO! - move #{self.count}")
@@ -365,9 +365,10 @@ class UnoView(discord.ui.View):
 
                     # time to say UNO! if the user forgets draw two cards
                     if len(deck) == 1:
+                        self.played.clear()
                         try:  # wait for the user to play
                             await asyncio.wait_for(self.played.wait(), timeout=5)
-                            self.events.append(f"{turn.display_name} says **UNO!!!***")
+                            self.events.append(f"{turn.display_name} says **UNO!!!**")
                         except asyncio.TimeoutError:
                             for i in range(2):
                                 self.decks[turn.id].append(self.get_random_card())
